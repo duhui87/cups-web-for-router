@@ -6,10 +6,10 @@
 
 | 触发 | 行为 |
 | --- | --- |
-| push 到任意分支 | 构建 10 个架构的 cups-web IPK + LuCI IPK，保存为 Actions artifact |
-| pull request | 同上，用于验证改动 |
-| 推送 `v*` tag | 额外创建 GitHub Release，附所有 IPK 和 `SHA256SUMS.txt` |
-| 手动 `workflow_dispatch` | 可只构建单个架构，也可指定 cups-web 的 git ref |
+| push 到 `main` | 构建 10 个架构 + LuCI IPK；**成功后自动更新预发布 `latest`** |
+| push 到其他分支 / pull request | 只构建，IPK 保存为 Actions artifact |
+| 推送 `v*` tag | 额外创建正式 GitHub Release，附所有 IPK 和 `SHA256SUMS.txt` |
+| 手动 `workflow_dispatch` | 可只构建单个架构（只出 artifact）；`arch=all` 时也会更新 `latest` |
 
 手动触发时有两个输入：
 
@@ -20,7 +20,7 @@
 
 ```text
 frontend ──> build (matrix: 10 个架构) ──┐
-                                        ├──> release (仅 v* tag)
+                                        ├──> release (main 更新 latest / tag 发正式版)
 luci ───────────────────────────────────┘
 ```
 
@@ -28,9 +28,12 @@ luci ─────────────────────────
   二进制通过 `go:embed` 内嵌前端，所以只需要构建一次。
 - **build**：每个架构一个矩阵任务，跑 `scripts/build-ipk.sh <arch>`。
 - **luci**：`scripts/build-luci-ipk.sh`，纯 Lua，不依赖 Go/Node。
-- **release**：下载全部 artifact，生成 `SHA256SUMS.txt`，发 Release。
+- **release**：下载全部 `ipk-*` artifact，生成 `SHA256SUMS.txt` 并发布：
+  - push `main`：创建/更新预发布 `latest`（tag `latest` 指向最新 commit，IPK 覆盖上传，标题带版本和短 SHA）；
+  - push `v*` tag：创建正式 Release，tag 为版本号，附自动生成的 release notes。
 
-`fail-fast: false`，某个架构挂了不影响其他架构。
+`fail-fast: false`，某个架构挂了不影响其他架构；但 release 需要全部架构成功才会执行。
+`release` 使用 `GITHUB_TOKEN`（`contents: write`），不需要额外配置 secret。
 
 ## 3. 关键变量
 
@@ -69,13 +72,17 @@ SDK 缓存命中时整步跳过下载；缓存没命中才从 `downloads.openwrt
 
 非 x86_64 的二进制通过 qemu-user 执行：
 
-| 架构 | runner |
-| --- | --- |
-| `x86_64` | 直接运行 |
-| `i386_pentium4` | `qemu-i386-static` |
-| `aarch64_*` | `qemu-aarch64-static` |
-| `arm_*` | `qemu-arm-static` |
-| `mipsel_24kc` | `qemu-mipsel-static` |
+| 架构 | Ubuntu 24.04 runner | Ubuntu 26.04 runner |
+| --- | --- | --- |
+| `x86_64` | 直接运行 | 直接运行 |
+| `i386_pentium4` | `qemu-i386-static` | `qemu-i386` |
+| `aarch64_*` | `qemu-aarch64-static` | `qemu-aarch64` |
+| `arm_*` | `qemu-arm-static` | `qemu-arm` |
+| `mipsel_24kc` | `qemu-mipsel-static` | `qemu-mipsel` |
+
+`ubuntu-latest` 迁移到 Ubuntu 26.04 后，`qemu-user-static` 变成虚拟包、二进制也去掉了 `-static` 后缀。
+工作流会自动检测并兼容两种命名：安装步骤先试 `qemu-user-static`，失败则装 `qemu-user-binfmt`；
+冒烟测试按 `qemu-<arch>-static` → `qemu-<arch>` 的顺序查找 runner。
 
 也就是说 **CI 里真的把 MIPS 二进制跑起来验证过**，不只是编译通过。本地也可以手动跑：
 
@@ -86,8 +93,9 @@ SDK 缓存命中时整步跳过下载；缓存没命中才从 `downloads.openwrt
 
 ## 6. 下载产物
 
+- 自动发布（`main`）：**Releases → Latest build**（标签 `latest`，标记为 Pre-release），每次成功构建覆盖更新，含全部 IPK 和 `SHA256SUMS.txt`。
+- 正式发布：推送 `v*` tag 后到 **Releases** 下载对应版本，含 `SHA256SUMS.txt`。
 - 单次运行：Actions 页面 → 该次运行 → 底部 **Artifacts**，每个架构一个 `ipk-<arch>`。
-- 正式发布：推送 tag 后到 **Releases** 下载，含 `SHA256SUMS.txt`。
 
 ```sh
 sha256sum -c SHA256SUMS.txt
@@ -111,8 +119,8 @@ sha256sum -c SHA256SUMS.txt
 **`mipsel musl toolchain not found in the OpenWrt SDK`**
 SDK 缓存损坏或 URL 变了。删掉对应 cache（Settings → Actions → Caches），或改 `OPENWRT_SDK_URL`。
 
-**`qemu-*-static: not found`**
-`qemu-user-static` 没装上，看 "Install qemu-user" 那一步的 apt 输出。
+**`no qemu runner found for ...` / `qemu-*-static: not found`**
+`qemu-user-static`/`qemu-user-binfmt` 没装上，看 "Install qemu-user" 那一步的 apt 输出；Ubuntu 26.04 上使用不带 `-static` 后缀的 `qemu-<arch>`。
 
 **`server did not become ready`**
 二进制启动了但 HTTP 没起来，通常是内嵌前端缺失（`frontend/dist` 没恢复成功）或数据目录不可写。看冒烟测试打印的服务日志。

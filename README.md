@@ -124,9 +124,10 @@ make package/luci-app-cups-web/compile V=s
 
 | 触发方式 | 行为 |
 | --- | --- |
-| push / pull request | 构建 10 个架构的 cups-web IPK + LuCI IPK，作为 Actions artifact 保存 |
-| 打 `v*` tag | 额外创建 GitHub Release，附上所有 IPK 和 `SHA256SUMS.txt` |
-| 手动 `workflow_dispatch` | 可选只构建某一个架构，也可指定 cups-web 的 git ref |
+| push 到 `main` | 构建 10 个架构 + LuCI IPK，**成功后自动更新预发布 `latest`**（Release 页可下载全部 IPK 和 `SHA256SUMS.txt`） |
+| push 其他分支 / pull request | 只构建，IPK 作为 Actions artifact 保存 |
+| 打 `v*` tag | 额外创建正式 GitHub Release，附上所有 IPK 和 `SHA256SUMS.txt` |
+| 手动 `workflow_dispatch` | 可选只构建某一个架构，也可指定 cups-web 的 git ref；`arch=all` 时也会更新 `latest` |
 
 工作流做的事：
 
@@ -134,7 +135,8 @@ make package/luci-app-cups-web/compile V=s
 2. 用 Node 22 构建一次前端，作为 artifact 分发给所有架构（二进制通过 `go:embed` 内嵌前端）；
 3. 每个架构一个矩阵任务：`scripts/build-ipk.sh <arch>`；
 4. `mipsel_24kc` 额外下载 OpenWrt 24.10.4 SDK（缓存到 Actions cache），用 `mipsel-openwrt-linux-musl-gcc` 做 cgo 静态链接；
-5. 每个二进制都跑 `scripts/smoke-test.sh` 冒烟测试：`/api/version`、首页、`admin/admin` 登录；mipsel 通过 `qemu-mipsel-static` 执行，等于在 CI 里验证了 MIPS 二进制真的能跑。
+5. 每个二进制都跑 `scripts/smoke-test.sh` 冒烟测试：`/api/version`、首页、`admin/admin` 登录；mipsel 通过 qemu 执行，等于在 CI 里验证了 MIPS 二进制真的能跑；
+6. 全部成功后自动发布：`main` 更新预发布 `latest`，`v*` tag 发正式 Release。
 
 > Go 版本被固定为 **1.26.1**：`scripts/lib.sh` 会拒绝 1.26.2+，因为上游 issue #49 指出这些版本在部分嵌入式设备上解析 `uname -r` 会崩溃。
 

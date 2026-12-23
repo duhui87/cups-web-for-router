@@ -3,9 +3,11 @@ name: Build OpenWrt packages
 # Builds the cups-web IPKs for every OpenWrt architecture (including the cgo
 # mipsel_24kc build for MT7620/MT7621) plus the LuCI app IPK.
 #
-#   push / pull_request  -> build everything, keep the IPKs as artifacts
-#   tag v*               -> also publish a GitHub Release with SHA256SUMS
+#   push to main         -> build, then update the "latest" prerelease
+#   tag v*               -> build, then publish an official GitHub Release
+#   other branch / PR    -> build only, IPKs kept as Actions artifacts
 #   workflow_dispatch    -> build one architecture or all of them
+#                           (arch=all on a branch also updates "latest")
 
 on:
   push:
@@ -200,8 +202,17 @@ jobs:
       - name: Install qemu-user
         if: matrix.arch != 'x86_64'
         run: |
+          set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y -qq qemu-user-static
+          # ubuntu-latest moved to Ubuntu 26.04, where qemu-user-static is only a
+          # virtual package; qemu-user-binfmt pulls the real (statically linked)
+          # qemu-user binaries there. Ubuntu 24.04 still ships qemu-user-static.
+          if apt-get install -s -qq qemu-user-static >/dev/null 2>&1; then
+            sudo apt-get install -y -qq qemu-user-static
+          else
+            sudo apt-get install -y -qq qemu-user-binfmt || sudo apt-get install -y -qq qemu-user
+          fi
+          command -v qemu-aarch64-static || command -v qemu-aarch64 || true
 
       - name: Smoke test
         env:
@@ -210,12 +221,25 @@ jobs:
           set -euo pipefail
           arch='${{ matrix.arch }}'
           bin="build/$arch/cups-web"
+          # Ubuntu 26.04 names the static QEMU binaries qemu-<arch> (no -static
+          # suffix); Ubuntu 24.04 uses qemu-<arch>-static. Accept either.
+          qemu_for() {
+            local base="$1" c
+            for c in "qemu-${base}-static" "qemu-${base}"; do
+              if command -v "$c" >/dev/null 2>&1; then
+                echo "$c"
+                return 0
+              fi
+            done
+            echo "no qemu runner found for $base (tried qemu-${base}-static, qemu-${base})" >&2
+            return 1
+          }
           case "$arch" in
             x86_64)        runner="" ;;
-            i386_pentium4) runner="qemu-i386-static" ;;
-            aarch64_*)     runner="qemu-aarch64-static" ;;
-            arm_*)         runner="qemu-arm-static" ;;
-            mipsel_24kc)   runner="qemu-mipsel-static" ;;
+            i386_pentium4) runner="$(qemu_for i386)" ;;
+            aarch64_*)     runner="$(qemu_for aarch64)" ;;
+            arm_*)         runner="$(qemu_for arm)" ;;
+            mipsel_24kc)   runner="$(qemu_for mipsel)" ;;
             *) echo "no smoke test mapping for $arch" >&2; exit 1 ;;
           esac
           if [ -n "$runner" ]; then
@@ -255,19 +279,28 @@ jobs:
           retention-days: 14
 
   # ---------------------------------------------------------------------------
-  # Publish everything when a v* tag is pushed.
+  # Publish packages after a successful build:
+  #   push to main / workflow_dispatch(all) -> rolling prerelease "latest"
+  #   v* tag                                -> official GitHub Release
   # ---------------------------------------------------------------------------
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      startsWith(github.ref, 'refs/tags/v') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && inputs.arch == 'all')
     needs: [build, luci]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
+      - name: Checkout this repository
+        uses: actions/checkout@v4
+
       - name: Download all IPKs
         uses: actions/download-artifact@v4
         with:
+          pattern: ipk-*
           path: artifacts
           merge-multiple: true
 
@@ -279,11 +312,51 @@ jobs:
           sha256sum ./*.ipk > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
-      - name: Create release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            artifacts/*.ipk
-            artifacts/SHA256SUMS.txt
-          generate_release_notes: true
-          fail_on_unmatched_files: true
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        run: |
+          set -euo pipefail
+          version="$(cat VERSION)"
+          short_sha="${GITHUB_SHA::7}"
+          assets=(artifacts/*.ipk artifacts/SHA256SUMS.txt)
+
+          if [ "$IS_TAG" = "true" ]; then
+            tag="$GITHUB_REF_NAME"
+            echo "Publishing official release $tag"
+            gh release create "$tag" "${assets[@]}" \
+              --title "$tag" \
+              --generate-notes \
+              --verify-tag
+            exit 0
+          fi
+
+          tag="latest"
+          title="Latest build (v${version} @ ${short_sha})"
+          notes="$(printf '%s\n' \
+            "Automatic build of \`main\` at commit \`${GITHUB_SHA}\`." \
+            "" \
+            "- Version: \`v${version}\`" \
+            "- Workflow run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+            "- Packages: 10 architectures (including \`mipsel_24kc\` for MT7620/MT7621) + LuCI app" \
+            "- Checksums: \`SHA256SUMS.txt\`")"
+
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Updating rolling prerelease $tag -> $GITHUB_SHA"
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/${tag}" \
+              -f sha="$GITHUB_SHA" -F force=true >/dev/null
+            gh release edit "$tag" \
+              --title "$title" \
+              --prerelease \
+              --notes "$notes"
+            gh release upload "$tag" "${assets[@]}" --clobber
+          else
+            echo "Creating rolling prerelease $tag at $GITHUB_SHA"
+            gh release create "$tag" "${assets[@]}" \
+              --title "$title" \
+              --prerelease \
+              --target "$GITHUB_SHA" \
+              --notes "$notes"
+          fi
