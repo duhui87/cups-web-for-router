@@ -1,0 +1,289 @@
+name: Build OpenWrt packages
+
+# Builds the cups-web IPKs for every OpenWrt architecture (including the cgo
+# mipsel_24kc build for MT7620/MT7621) plus the LuCI app IPK.
+#
+#   push / pull_request  -> build everything, keep the IPKs as artifacts
+#   tag v*               -> also publish a GitHub Release with SHA256SUMS
+#   workflow_dispatch    -> build one architecture or all of them
+
+on:
+  push:
+    branches: ['*']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      cups_web_ref:
+        description: 'cups-web git ref (tag, branch or commit SHA). Empty = pinned default.'
+        required: false
+        default: ''
+      arch:
+        description: 'Architecture to build'
+        required: false
+        default: all
+        type: choice
+        options:
+          - all
+          - x86_64
+          - aarch64_generic
+          - aarch64_cortex-a53
+          - aarch64_cortex-a72
+          - arm_cortex-a7_neon-vfpv4
+          - arm_cortex-a9_neon
+          - arm_cortex-a15_neon-vfpv4
+          - arm_xscale
+          - i386_pentium4
+          - mipsel_24kc
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # cups-web issue #49: Go 1.26.2+ may crash on embedded devices when it cannot
+  # parse uname -r. scripts/lib.sh refuses anything newer, so pin exactly.
+  GO_VERSION: '1.26.1'
+  # Vite 7 needs Node 20.19+; vue-i18n requires Node 22.
+  NODE_VERSION: '22'
+  GOPROXY: https://proxy.golang.org,direct
+
+  CUPS_WEB_REPO: hanxi/cups-web
+  # Keep in sync with PKG_SOURCE_VERSION in openwrt/cups-web/Makefile.
+  CUPS_WEB_REF: dc9f56b2afe5ae1c70ee084ffaf9e07802e89767
+  CUPS_WEB_SRC: ${{ github.workspace }}/.ci/cups-web
+
+  # OpenWrt SDK that ships the mipsel_24kc musl toolchain used by the cgo build.
+  OPENWRT_SDK_URL: https://downloads.openwrt.org/releases/24.10.4/targets/ramips/mt7620/openwrt-sdk-24.10.4-ramips-mt7620_gcc-13.3.0_musl.Linux-x86_64.tar.zst
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Resolve the architecture matrix. Kept in a job because the matrix context is
+  # not available in a job-level `if`, and workflow_dispatch can narrow the list.
+  # ---------------------------------------------------------------------------
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      arches: ${{ steps.matrix.outputs.arches }}
+    steps:
+      - name: Resolve architecture matrix
+        id: matrix
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_ARCH: ${{ inputs.arch }}
+        run: |
+          set -euo pipefail
+          all='["x86_64","aarch64_generic","aarch64_cortex-a53","aarch64_cortex-a72","arm_cortex-a7_neon-vfpv4","arm_cortex-a9_neon","arm_cortex-a15_neon-vfpv4","arm_xscale","i386_pentium4","mipsel_24kc"]'
+          if [ "$EVENT" != "workflow_dispatch" ] || [ -z "${INPUT_ARCH:-}" ] || [ "$INPUT_ARCH" = "all" ]; then
+            printf 'arches=%s\n' "$all" >> "$GITHUB_OUTPUT"
+          elif printf '%s' "$all" | grep -q "\"$INPUT_ARCH\""; then
+            printf 'arches=["%s"]\n' "$INPUT_ARCH" >> "$GITHUB_OUTPUT"
+          else
+            echo "unknown architecture: $INPUT_ARCH" >&2
+            exit 1
+          fi
+
+  # ---------------------------------------------------------------------------
+  # Build the Vue frontend once; every binary embeds frontend/dist via go:embed.
+  # ---------------------------------------------------------------------------
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout this repository
+        uses: actions/checkout@v4
+
+      - name: Checkout cups-web
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.CUPS_WEB_REPO }}
+          ref: ${{ inputs.cups_web_ref || env.CUPS_WEB_REF }}
+          path: .ci/cups-web
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: .ci/cups-web/frontend/package-lock.json
+
+      - name: Build frontend
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund --prefix .ci/cups-web/frontend
+          npm run build --prefix .ci/cups-web/frontend
+          test -f .ci/cups-web/frontend/dist/index.html
+
+      - name: Upload frontend
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: .ci/cups-web/frontend/dist
+          if-no-files-found: error
+          retention-days: 3
+
+  # ---------------------------------------------------------------------------
+  # One job per OpenWrt architecture. mipsel_24kc additionally downloads the
+  # OpenWrt SDK and links SQLite through cgo.
+  # ---------------------------------------------------------------------------
+  build:
+    needs: [prepare, frontend]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(needs.prepare.outputs.arches) }}
+    steps:
+      - name: Checkout this repository
+        uses: actions/checkout@v4
+
+      - name: Checkout cups-web
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.CUPS_WEB_REPO }}
+          ref: ${{ inputs.cups_web_ref || env.CUPS_WEB_REF }}
+          path: .ci/cups-web
+
+      - name: Restore frontend build
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: .ci/cups-web/frontend/dist
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+          cache-dependency-path: .ci/cups-web/go.sum
+
+      - name: Cache OpenWrt SDK
+        if: matrix.arch == 'mipsel_24kc'
+        id: sdk
+        uses: actions/cache@v4
+        with:
+          path: .ci/sdk
+          key: openwrt-sdk-24.10.4-ramips-mt7620
+
+      - name: Download OpenWrt SDK
+        if: matrix.arch == 'mipsel_24kc' && steps.sdk.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p .ci/sdk
+          curl -fL --retry 3 --retry-delay 5 -o "$RUNNER_TEMP/sdk.tar.zst" "$OPENWRT_SDK_URL"
+          tar --zstd -xf "$RUNNER_TEMP/sdk.tar.zst" -C .ci/sdk ||
+            tar --use-compress-program=unzstd -xf "$RUNNER_TEMP/sdk.tar.zst" -C .ci/sdk
+          rm -f "$RUNNER_TEMP/sdk.tar.zst"
+
+      - name: Configure mipsel toolchain
+        if: matrix.arch == 'mipsel_24kc'
+        run: |
+          set -euo pipefail
+          cc="$(find .ci/sdk -path '*/staging_dir/toolchain-*/bin/mipsel-openwrt-linux-musl-gcc' -print -quit)"
+          if [ -z "$cc" ] || [ ! -x "$cc" ]; then
+            echo "mipsel musl toolchain not found in the OpenWrt SDK" >&2
+            exit 1
+          fi
+          echo "MIPSEL_CC=$PWD/$cc" >> "$GITHUB_ENV"
+          "$PWD/$cc" --version | head -1
+
+      - name: Build IPK
+        env:
+          BUILD_COMMIT: ${{ github.sha }}
+        run: ./scripts/build-ipk.sh "${{ matrix.arch }}"
+
+      - name: Install qemu-user
+        if: matrix.arch != 'x86_64'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-user-static
+
+      - name: Smoke test
+        env:
+          SMOKE_PORT: '18090'
+        run: |
+          set -euo pipefail
+          arch='${{ matrix.arch }}'
+          bin="build/$arch/cups-web"
+          case "$arch" in
+            x86_64)        runner="" ;;
+            i386_pentium4) runner="qemu-i386-static" ;;
+            aarch64_*)     runner="qemu-aarch64-static" ;;
+            arm_*)         runner="qemu-arm-static" ;;
+            mipsel_24kc)   runner="qemu-mipsel-static" ;;
+            *) echo "no smoke test mapping for $arch" >&2; exit 1 ;;
+          esac
+          if [ -n "$runner" ]; then
+            ./scripts/smoke-test.sh "$bin" "$runner"
+          else
+            ./scripts/smoke-test.sh "$bin"
+          fi
+
+      - name: Upload IPK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ipk-${{ matrix.arch }}
+          path: dist/*.ipk
+          if-no-files-found: error
+          retention-days: 14
+
+  # ---------------------------------------------------------------------------
+  # Architecture independent LuCI app.
+  # ---------------------------------------------------------------------------
+  luci:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout this repository
+        uses: actions/checkout@v4
+
+      - name: Build LuCI IPK
+        run: ./scripts/build-luci-ipk.sh
+
+      - name: Upload IPK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ipk-luci
+          path: dist/*.ipk
+          if-no-files-found: error
+          retention-days: 14
+
+  # ---------------------------------------------------------------------------
+  # Publish everything when a v* tag is pushed.
+  # ---------------------------------------------------------------------------
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, luci]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download all IPKs
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Generate checksums
+        run: |
+          set -euo pipefail
+          cd artifacts
+          ls -lh
+          sha256sum ./*.ipk > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/*.ipk
+            artifacts/SHA256SUMS.txt
+          generate_release_notes: true
+          fail_on_unmatched_files: true

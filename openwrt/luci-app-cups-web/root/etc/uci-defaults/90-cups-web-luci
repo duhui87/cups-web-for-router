@@ -1,0 +1,8 @@
+#!/bin/sh
+
+# Install the independent reload trigger. ucitrack watches /etc/config/cups-web
+# and reloads cups-web after a real commit.
+/etc/init.d/ucitrack enable || exit 1
+/etc/init.d/ucitrack reload || true
+
+exit 0

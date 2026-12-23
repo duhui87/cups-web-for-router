@@ -1,0 +1,73 @@
+<%+cbi/valueheader%>
+<% local json = require "luci.jsonc" %>
+<div id="<%=pcdata(self:cbid(section))%>" class="cupsweb-log-view">
+	<div class="cupsweb-action-group">
+		<button type="button" class="cbi-button cbi-button-reload" data-refresh><%:Refresh%></button>
+		<span data-info role="status"><%:Collecting data...%></span>
+	</div>
+	<div class="cupsweb-action-footer" data-notice hidden></div>
+	<textarea class="cbi-input-textarea cupsweb-log-content" rows="40" data-content readonly wrap="off" spellcheck="false" aria-label="<%:Runtime log%>"></textarea>
+</div>
+<script type="text/javascript">//<![CDATA[
+(function() {
+	if (!document.getElementById('cupsweb-view-stylesheet')) {
+		var stylesheet = document.createElement('link');
+		stylesheet.id = 'cupsweb-view-stylesheet';
+		stylesheet.rel = 'stylesheet';
+		stylesheet.href = '<%=resource%>/view/cups-web.css';
+		document.head.appendChild(stylesheet);
+	}
+	var view = document.getElementById(<%=json.stringify(self:cbid(section))%>);
+	var refresh = view.querySelector('[data-refresh]');
+	var info = view.querySelector('[data-info]');
+	var notice = view.querySelector('[data-notice]');
+	var content = view.querySelector('[data-content]');
+	var busy = false;
+	var messages = {
+		loading: <%=json.stringify(translate("Collecting data..."))%>,
+		empty: <%=json.stringify(translate("No cups-web log messages found."))%>,
+		truncated: <%=json.stringify(translate("Showing only the last 128 KiB."))%>,
+		failed: <%=json.stringify(translate("Unable to read the system log. Please refresh and try again."))%>
+	};
+
+	function loadLog() {
+		if (busy) return;
+		busy = true;
+		refresh.disabled = true;
+		info.textContent = messages.loading;
+		notice.hidden = true;
+		var xhr = new XMLHttpRequest();
+		xhr.open('GET', '<%=url([[admin]], [[services]], [[cups-web]], [[log]])%>', true);
+		xhr.timeout = 15000;
+		var reply = null;
+		xhr.onload = function() {
+			if (xhr.status === 200) {
+				try { reply = JSON.parse(xhr.responseText); } catch (e) {}
+			}
+		};
+		xhr.onloadend = function() {
+			busy = false;
+			refresh.disabled = false;
+			content.value = '';
+			if (!reply) {
+				info.textContent = messages.failed;
+				return;
+			}
+			info.textContent = '';
+			content.value = reply.content || '';
+			content.scrollTop = content.scrollHeight;
+			if (!content.value) {
+				notice.textContent = messages.empty;
+				notice.hidden = false;
+			} else if (reply.truncated) {
+				notice.textContent = messages.truncated;
+				notice.hidden = false;
+			}
+		};
+		xhr.send(null);
+	}
+	refresh.addEventListener('click', loadLog);
+	loadLog();
+})();
+//]]></script>
+<%+cbi/valuefooter%>

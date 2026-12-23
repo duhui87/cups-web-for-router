@@ -1,0 +1,17 @@
+{
+	"luci-app-cups-web": {
+		"description": "Grant access to LuCI app cups-web",
+		"read": {
+			"uci": ["cups-web"],
+			"file": {
+				"/etc/init.d/cups-web": ["exec"]
+			}
+		},
+		"write": {
+			"uci": ["cups-web"],
+			"file": {
+				"/etc/init.d/cups-web": ["exec"]
+			}
+		}
+	}
+}

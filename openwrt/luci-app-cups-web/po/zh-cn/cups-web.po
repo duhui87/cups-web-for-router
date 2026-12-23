@@ -1,0 +1,164 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Project-Id-Version: luci-app-cups-web\n"
+"Language: zh_CN\n"
+
+msgid "CUPS Web"
+msgstr "CUPS Web 打印管理"
+
+msgid "A web based CUPS print management interface. It connects to the CUPS server on this router and lets users upload documents from a browser."
+msgstr "基于 CUPS 的网页打印管理界面，连接路由器上的 CUPS 服务，可在浏览器中上传文件并提交打印。"
+
+msgid "Project Homepage"
+msgstr "项目主页"
+
+msgid "Status and actions"
+msgstr "状态与操作"
+
+msgid "Basic Settings"
+msgstr "基本设置"
+
+msgid "Advanced"
+msgstr "高级设置"
+
+msgid "Logs"
+msgstr "日志"
+
+msgid "Enable"
+msgstr "启用"
+
+msgid "Current status"
+msgstr "当前状态"
+
+msgid "Service control"
+msgstr "服务控制"
+
+msgid "Service actions use the saved settings. Save & Apply starts or stops the service according to Enable."
+msgstr "服务操作使用已保存的设置。保存并应用后，服务会按“启用”开关启动或停止。"
+
+msgid "Listen Address"
+msgstr "监听地址"
+
+msgid "Web UI listen address, for example 0.0.0.0:8080 or 192.168.1.1:8080."
+msgstr "网页监听地址，例如 0.0.0.0:8080 或 192.168.1.1:8080。"
+
+msgid "Data Directory"
+msgstr "数据目录"
+
+msgid "Persistent directory for the database, uploads, scans and fonts. Choose a writable mount with at least 256 MB free space, preferably USB or extroot."
+msgstr "用于保存数据库、上传文件、扫描件和字体的持久化目录。请选择可写且至少有 256 MB 空间的挂载点，建议使用 USB 存储或 extroot。"
+
+msgid "Enter an absolute path for the data directory"
+msgstr "请输入数据目录的绝对路径"
+
+msgid "CUPS Host"
+msgstr "CUPS 地址"
+
+msgid "IPP endpoint of cupsd, for example 127.0.0.1:631. Ignored when a CUPS socket is configured."
+msgstr "cupsd 的 IPP 地址，例如 127.0.0.1:631。配置 CUPS Socket 后此项被忽略。"
+
+msgid "CUPS Socket"
+msgstr "CUPS Socket"
+
+msgid "Optional Unix socket path, for example /var/run/cups/cups.sock. Takes precedence over CUPS Host."
+msgstr "可选的 Unix Socket 路径，例如 /var/run/cups/cups.sock。优先于 CUPS 地址。"
+
+msgid "Scanner Discovery Cache"
+msgstr "扫描仪发现缓存"
+
+msgid "scanimage -L can take about 17 seconds. 0 disables startup discovery. Use 60s, 24h or another Go duration after installing SANE."
+msgstr "scanimage -L 可能需要约 17 秒。0 表示禁用启动预热。安装 SANE 后可填 60s、24h 等 Go duration。"
+
+msgid "Timezone"
+msgstr "时区"
+
+msgid "Leave empty to read /etc/TZ. Use an IANA name such as Asia/Shanghai only when the zoneinfo package is installed."
+msgstr "留空则读取 /etc/TZ。仅在安装了 zoneinfo 包时使用 Asia/Shanghai 这类 IANA 名称。"
+
+msgid "Secure Cookies"
+msgstr "安全 Cookie"
+
+msgid "Enable when the Web UI is served over HTTPS through a reverse proxy."
+msgstr "通过反向代理以 HTTPS 提供网页时启用。"
+
+msgid "Trusted Origins"
+msgstr "受信任来源"
+
+msgid "Comma separated extra origins for reverse proxy deployments, for example https://print.example.com."
+msgstr "反向代理部署时额外信任的来源，多个用逗号分隔，例如 https://print.example.com。"
+
+msgid "OFD Converter Jar"
+msgstr "OFD 转换器 Jar"
+
+msgid "Optional path to ofd-converter.jar. Leave empty to disable OFD uploads on the router."
+msgstr "可选的 ofd-converter.jar 路径。留空则在路由器上禁用 OFD 上传。"
+
+msgid "Shows the last 128 KiB of cups-web messages from the system log."
+msgstr "显示系统日志中 cups-web 最近的 128 KiB 消息。"
+
+msgid "Collecting data..."
+msgstr "正在获取数据..."
+
+msgid "Running"
+msgstr "运行中"
+
+msgid "Stopped"
+msgstr "已停止"
+
+msgid "Starting..."
+msgstr "正在启动..."
+
+msgid "Stopping..."
+msgstr "正在停止..."
+
+msgid "Restarting..."
+msgstr "正在重启..."
+
+msgid "Not enabled"
+msgstr "未启用"
+
+msgid "Running (not enabled)"
+msgstr "运行中（未启用）"
+
+msgid "The service is not running"
+msgstr "服务未运行"
+
+msgid "PID: %s"
+msgstr "PID：%s"
+
+msgid "Unable to read service status."
+msgstr "无法读取服务状态。"
+
+msgid "Service operation failed. Check the data directory and system log."
+msgstr "服务操作失败。请检查数据目录和系统日志。"
+
+msgid "Start"
+msgstr "启动"
+
+msgid "Stop"
+msgstr "停止"
+
+msgid "Restart"
+msgstr "重启"
+
+msgid "Open"
+msgstr "打开"
+
+msgid "Refresh"
+msgstr "刷新"
+
+msgid "Runtime log"
+msgstr "运行日志"
+
+msgid "No cups-web log messages found."
+msgstr "未找到 cups-web 日志。"
+
+msgid "Showing only the last 128 KiB."
+msgstr "仅显示最近 128 KiB。"
+
+msgid "Unable to read the system log. Please refresh and try again."
+msgstr "无法读取系统日志，请刷新重试。"
+
+msgid "Applying the service settings failed. Check the data directory and the system log."
+msgstr "应用服务设置失败。请检查数据目录和系统日志。"

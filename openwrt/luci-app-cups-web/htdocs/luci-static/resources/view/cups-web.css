@@ -1,0 +1,34 @@
+.cupsweb-status-meta {
+	margin-left: 1em;
+}
+
+.cupsweb-action-group {
+	display: flex;
+	gap: .5em;
+	flex-wrap: wrap;
+	align-items: center;
+}
+
+.cupsweb-action-footer {
+	margin-top: .5em;
+}
+
+/* Without a field title, keep the log and its description on separate rows. */
+.cbi-value[id^="cbi-cups-web-"][id$="-_logs"] {
+	display: block;
+}
+
+.cupsweb-log-view {
+	width: 100%;
+	min-width: 0;
+}
+
+/* Override theme form-control widths (e.g. Argon's .cbi-value textarea). */
+.cupsweb-log-view .cupsweb-log-content {
+	box-sizing: border-box;
+	display: block;
+	width: 100%;
+	margin-top: .75em;
+	font-family: monospace;
+	resize: vertical;
+}

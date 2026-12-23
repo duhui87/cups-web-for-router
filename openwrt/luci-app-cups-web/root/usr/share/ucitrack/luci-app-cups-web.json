@@ -1,0 +1,4 @@
+{
+	"config": "cups-web",
+	"exec": "/bin/sh /etc/rc.common /etc/init.d/cups-web reload"
+}

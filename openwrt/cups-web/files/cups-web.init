@@ -1,0 +1,95 @@
+#!/bin/sh /etc/rc.common
+# SPDX-License-Identifier: MIT
+#
+# cups-web - web based CUPS print management for OpenWrt.
+#
+# The service is intentionally independent from cupsd: cups-web can start
+# before CUPS is ready and will simply return an error until cupsd listens.
+# This avoids a hard boot-order dependency on third-party CUPS packages.
+
+START=99
+STOP=10
+USE_PROCD=1
+
+PROG=/usr/bin/cups-web
+
+fail() {
+	logger -t cups-web "$1"
+	printf '%s\n' "$1" >&2
+	return 1
+}
+
+is_abs_path() {
+	case "$1" in
+		/|"") return 1 ;;
+		/*) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
+start_service() {
+	local enabled listen_addr data_dir cups_host cups_socket scan_cache_ttl
+	local timezone cookie_secure trusted_origins ofd_jar
+
+	config_load cups-web
+	config_get_bool enabled main enabled 0
+	[ "$enabled" = 1 ] || return 0
+
+	config_get listen_addr main listen_addr "0.0.0.0:8080"
+	config_get data_dir main data_dir "/etc/cups-web"
+	config_get cups_host main cups_host "127.0.0.1:631"
+	config_get cups_socket main cups_socket ""
+	config_get scan_cache_ttl main scan_cache_ttl "0"
+	config_get timezone main timezone ""
+	config_get_bool cookie_secure main cookie_secure 0
+	config_get trusted_origins main trusted_origins ""
+	config_get ofd_jar main ofd_converter_jar ""
+
+	[ -x "$PROG" ] || { fail "cups-web binary not found: $PROG"; return 1; }
+	is_abs_path "$data_dir" || { fail "data_dir must be an absolute path below /: $data_dir"; return 1; }
+
+	# cups-web keeps the database, uploaded documents, scans and custom fonts
+	# below one persistent directory. /etc/cups-web survives reboots but is
+	# usually small; users with USB storage should point data_dir at it.
+	mkdir -p "$data_dir/uploads" "$data_dir/scans" "$data_dir/fonts" || {
+		fail "cannot create data directories under $data_dir"
+		return 1
+	}
+	[ -w "$data_dir" ] || { fail "data_dir is not writable: $data_dir"; return 1; }
+
+	[ -n "$timezone" ] || timezone="$(cat /etc/TZ 2>/dev/null)"
+	[ -n "$timezone" ] || timezone="UTC"
+
+	procd_open_instance
+	procd_set_param command "$PROG"
+	procd_append_param env LISTEN_ADDR="$listen_addr"
+	procd_append_param env DB_PATH="$data_dir/cups-web.db"
+	procd_append_param env UPLOAD_DIR="$data_dir/uploads"
+	procd_append_param env SCAN_DIR="$data_dir/scans"
+	procd_append_param env FONTS_DIR="$data_dir/fonts"
+	procd_append_param env SCAN_DEVICES_CACHE_TTL="$scan_cache_ttl"
+	procd_append_param env TZ="$timezone"
+
+	if [ -n "$cups_socket" ]; then
+		procd_append_param env CUPS_SOCKET_PATH="$cups_socket"
+	else
+		procd_append_param env CUPS_HOST="$cups_host"
+	fi
+
+	[ "$cookie_secure" = 1 ] && procd_append_param env COOKIE_SECURE=1
+	[ -n "$trusted_origins" ] && procd_append_param env TRUSTED_ORIGINS="$trusted_origins"
+	[ -n "$ofd_jar" ] && procd_append_param env OFD_CONVERTER_JAR="$ofd_jar"
+
+	# cups-web writes its own structured log through the Go logger. procd
+	# forwards stdout/stderr to syslog; `logread -e cups-web` shows them.
+	procd_set_param respawn 3600 5 0
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_set_param term_timeout 5
+	procd_close_instance
+}
+
+reload_service() {
+	stop
+	start
+}
